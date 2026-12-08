@@ -1,0 +1,98 @@
+pipeline {
+  agent any
+  options { timestamps(); disableConcurrentBuilds() }
+  environment {
+    AWS_REGION = 'ap-south-1'
+    IMAGE_TAG = "1.0.${BUILD_NUMBER}"
+    ECR_REPOSITORY_PREFIX = ''
+  }
+  triggers { githubPush() }
+  stages {
+    stage('Checkout') { steps { checkout scm } }
+    stage('Validate source and tools') {
+      steps {
+        sh '''
+          set -eu
+          command -v docker
+          command -v aws
+          test -f backend/authService/package.json
+          test -f backend/streamingService/package.json
+          test -f backend/adminService/package.json
+          test -f backend/chatService/package.json
+          test -f frontend/package.json
+        '''
+      }
+    }
+    stage('Build and push five ECR images') {
+      steps {
+        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-ecr']]) {
+          sh '''
+            set -eu
+            ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+            REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+            aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+            for repo in streaming-auth streaming-stream streaming-admin streaming-chat streaming-frontend; do
+              aws ecr describe-repositories --repository-names "$repo" --region "$AWS_REGION" >/dev/null 2>&1 || \
+                aws ecr create-repository --repository-name "$repo" --image-scanning-configuration scanOnPush=true --region "$AWS_REGION" >/dev/null
+            done
+            docker build -f docker/backend.Dockerfile --build-arg SERVICE_DIR=authService --build-arg SERVICE_PORT=3001 -t "$REGISTRY/streaming-auth:$IMAGE_TAG" .
+            docker build -f docker/backend.Dockerfile --build-arg SERVICE_DIR=streamingService --build-arg SERVICE_PORT=3002 -t "$REGISTRY/streaming-stream:$IMAGE_TAG" .
+            docker build -f docker/backend.Dockerfile --build-arg SERVICE_DIR=adminService --build-arg SERVICE_PORT=3003 -t "$REGISTRY/streaming-admin:$IMAGE_TAG" .
+            docker build -f docker/backend.Dockerfile --build-arg SERVICE_DIR=chatService --build-arg SERVICE_PORT=3004 -t "$REGISTRY/streaming-chat:$IMAGE_TAG" .
+            docker build -f docker/frontend.Dockerfile -t "$REGISTRY/streaming-frontend:$IMAGE_TAG" .
+            for repo in streaming-auth streaming-stream streaming-admin streaming-chat streaming-frontend; do
+              docker push "$REGISTRY/$repo:$IMAGE_TAG"
+            done
+          '''
+        }
+      }
+    }
+    stage('Deploy to EKS') {
+      when { expression { return env.DEPLOY_TO_EKS == 'true' } }
+      steps {
+        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-ecr']]) {
+          sh '''
+            set -eu
+            aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
+            ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+            REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+            helm upgrade --install streamingapp helm/streamingapp \\
+              --namespace streamingapp --create-namespace \\
+              --set global.registry="$REGISTRY" \\
+              --set ingress.host="$INGRESS_HOST" \\
+              --set services.auth.tag="$IMAGE_TAG" \\
+              --set services.streaming.tag="$IMAGE_TAG" \\
+              --set services.admin.tag="$IMAGE_TAG" \\
+              --set services.chat.tag="$IMAGE_TAG" \\
+              --set services.frontend.tag="$IMAGE_TAG" \\
+              -f "$HELM_VALUES_FILE" --wait --timeout 10m
+            kubectl get pods,svc,ingress -n streamingapp
+          '''
+        }
+      }
+    }
+  }
+  post {
+    success {
+      echo "StreamingApp image build/push succeeded: ${IMAGE_TAG}"
+      script {
+        if (env.SNS_TOPIC_ARN?.trim()) {
+          withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-ecr']]) {
+            sh 'aws sns publish --topic-arn "$SNS_TOPIC_ARN" --region "$AWS_REGION" --message "StreamingApp pipeline succeeded: ' + env.BUILD_URL + '"'
+          }
+        }
+      }
+    }
+    failure {
+      echo 'StreamingApp pipeline failed. Review the stage logs.'
+      script {
+        if (env.SNS_TOPIC_ARN?.trim()) {
+          withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-ecr']]) {
+            sh 'aws sns publish --topic-arn "$SNS_TOPIC_ARN" --region "$AWS_REGION" --message "StreamingApp pipeline failed: ' + env.BUILD_URL + '"'
+          }
+        }
+      }
+    }
+    always { sh 'docker logout || true' }
+  }
+}

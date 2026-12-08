@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "streamingapp.fullname" . }}-config
+  labels:
+    {{- include "streamingapp.labels" . | nindent 4 }}
+data:
+  AWS_REGION: {{ .Values.config.awsRegion | quote }}
+  CLIENT_URLS: {{ .Values.config.clientUrls | quote }}
+  MONGO_URI: {{ .Values.config.mongoUri | quote }}
+  MONGO_HOST: "mongo"
+  MONGO_PORT: "27017"

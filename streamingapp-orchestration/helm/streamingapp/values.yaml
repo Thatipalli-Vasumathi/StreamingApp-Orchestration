@@ -1,0 +1,105 @@
+nameOverride: ""
+fullnameOverride: ""
+global:
+  registry: docker.io/your-dockerhub-user
+  pullPolicy: IfNotPresent
+  imagePullSecrets: []
+  awsRegion: ap-south-1
+  mongoDatabase: streamingapp
+
+services:
+  auth:
+    name: auth
+    image: streaming-auth
+    tag: "1.0.0"
+    replicas: 2
+    port: 3001
+    targetPort: 3001
+    healthPath: /
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 500m, memory: 512Mi }
+  streaming:
+    name: streaming
+    image: streaming-stream
+    tag: "1.0.0"
+    replicas: 2
+    port: 3002
+    targetPort: 3002
+    healthPath: /
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 750m, memory: 768Mi }
+  admin:
+    name: admin
+    image: streaming-admin
+    tag: "1.0.0"
+    replicas: 2
+    port: 3003
+    targetPort: 3003
+    healthPath: /
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 500m, memory: 512Mi }
+  chat:
+    name: chat
+    image: streaming-chat
+    tag: "1.0.0"
+    replicas: 2
+    port: 3004
+    targetPort: 3004
+    healthPath: /
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 500m, memory: 512Mi }
+  frontend:
+    name: frontend
+    image: streaming-frontend
+    tag: "1.0.0"
+    replicas: 2
+    port: 80
+    targetPort: 80
+    healthPath: /health
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 250m, memory: 256Mi }
+
+mongo:
+  enabled: true
+  image: mongo:7.0
+  storageSize: 5Gi
+  storageClassName: "" # use cluster default when empty
+  port: 27017
+  rootUsername: streamingadmin
+  database: streamingapp
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+config:
+  clientUrls: "*"
+  # The services use this shared in-cluster DNS endpoint.
+  mongoUri: "mongodb://$(MONGO_ROOT_USERNAME):$(MONGO_ROOT_PASSWORD)@mongo:27017/streamingapp?authSource=admin"
+  # Set app-specific S3 bucket / region configuration here if required.
+  awsRegion: ap-south-1
+
+secrets:
+  jwtSecret: "CHANGE_ME"
+  awsAccessKeyId: ""
+  awsSecretAccessKey: ""
+  mongoRootUsername: streamingadmin
+  mongoRootPassword: "CHANGE_ME"
+
+ingress:
+  enabled: true
+  className: nginx
+  host: streamingapp.local
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+  tls:
+    enabled: false
+    secretName: streamingapp-tls
+
+podAnnotations: {}

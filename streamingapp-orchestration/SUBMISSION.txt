@@ -1,0 +1,7 @@
+GitHub Repository: https://github.com/<YOUR_GITHUB_USERNAME>/StreamingApp
+
+Before submitting:
+1. Replace the placeholder with your public fork URL.
+2. Confirm the repository contains the five image build definitions, Helm chart, Jenkins pipeline, AWS scripts and documentation.
+3. Add Docker Hub image links and required screenshots/evidence to the README.
+4. Upload this completed text file to Vlearn.
